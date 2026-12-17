@@ -76,6 +76,7 @@ contract SoulboundCredential is ERC721, Ownable {
 
     /// @dev Only issuer (owner) can mint new credentials.
     function issue(address to, uint256 tokenId, uint64 expiresAt) external onlyOwner {
+        require(to != address(0), "SBT: zero address recipient");
         require(!_exists(tokenId), "SBT: token already exists");
         require(!_everMinted[tokenId], "SBT: token already minted");
         expiration[tokenId] = expiresAt;
@@ -131,6 +132,7 @@ contract SoulboundCredential is ERC721, Ownable {
         uint256 newTokenId,
         uint64 expiresAt
     ) external onlyOwner {
+        require(newHolder != address(0), "SBT: zero address recipient");
         require(!_exists(newTokenId), "SBT: new token already exists");
         if (newTokenId != oldTokenId) {
             require(!_everMinted[newTokenId], "SBT: token already minted");

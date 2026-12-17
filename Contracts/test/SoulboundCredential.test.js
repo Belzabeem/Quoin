@@ -57,6 +57,18 @@ describe("SoulboundCredential", function () {
       expect(await sbt.valid(TOKEN_ID)).to.equal(true);
     });
 
+
+    it("should reject zero-address recipient without leaving token state", async () => {
+      await expect(sbt.issue(ethers.ZeroAddress, TOKEN_ID, FUTURE))
+        .to.be.revertedWith("SBT: zero address recipient");
+      expect(await sbt.expiration(TOKEN_ID)).to.equal(0);
+      expect(await sbt.valid(TOKEN_ID)).to.equal(false);
+      await expect(sbt.ownerOf(TOKEN_ID)).to.be.reverted;
+      // Same token id remains usable, proving no _everMinted residue.
+      await sbt.issue(alice.address, TOKEN_ID, FUTURE);
+      expect(await sbt.ownerOf(TOKEN_ID)).to.equal(alice.address);
+    });
+
     it("should only allow owner to issue", async () => {
       await expect(
         sbt.connect(alice).issue(alice.address, TOKEN_ID, FUTURE)
@@ -304,6 +316,19 @@ describe("SoulboundCredential", function () {
       await sbt.issue(alice.address, 2, FUTURE);
       await expect(sbt.reissue(bob.address, TOKEN_ID, 2, FUTURE))
         .to.be.revertedWith("SBT: new token already exists");
+    });
+
+
+    it("should reject zero-address reissue recipient without burning old token", async () => {
+      await sbt.issue(alice.address, TOKEN_ID, FUTURE);
+      await expect(sbt.reissue(ethers.ZeroAddress, TOKEN_ID, 2, FUTURE))
+        .to.be.revertedWith("SBT: zero address recipient");
+      expect(await sbt.ownerOf(TOKEN_ID)).to.equal(alice.address);
+      expect(await sbt.valid(TOKEN_ID)).to.equal(true);
+      expect(await sbt.expiration(2)).to.equal(0);
+      await expect(sbt.ownerOf(2)).to.be.reverted;
+      await sbt.reissue(bob.address, TOKEN_ID, 2, FUTURE);
+      expect(await sbt.ownerOf(2)).to.equal(bob.address);
     });
 
     it("should revert reissue from non-owner", async () => {
