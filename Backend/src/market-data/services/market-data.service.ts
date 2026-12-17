@@ -1,7 +1,12 @@
 import { ReplaySubject } from 'rxjs';
 import { Injectable, Logger } from '@nestjs/common';
 import { MarketCacheService } from './market-cache.service';
-import { HorizonMarketDataProvider } from './horizon-market-data-provider.service';
+import {
+  HorizonMarketDataProvider,
+  normalizeAssetCode,
+  normalizeAssetFilter,
+  normalizeIssuer,
+} from './horizon-market-data-provider.service';
 import { CacheNamespace } from '../types/cache-config.types';
 import { MarketSnapshotDto, AssetPriceDto } from '../dto/market-snapshot.dto';
 
@@ -84,6 +89,7 @@ export class MarketDataService {
     assetFilter?: string[],
     bypassCache: boolean = false,
   ): Promise<MarketSnapshotDto> {
+    assetFilter = assetFilter && normalizeAssetFilter(assetFilter);
     const cacheKey = this.generateMarketSnapshotKey(assetFilter);
 
     if (!bypassCache) {
@@ -123,6 +129,8 @@ export class MarketDataService {
     assetCode: string,
     issuer: string,
   ): Promise<AssetPriceDto | null> {
+    assetCode = normalizeAssetCode(assetCode);
+    issuer = normalizeIssuer(issuer);
     const cacheKey = `${assetCode}:${issuer}`;
 
     const cached = await this.cacheService.get<AssetPriceDto>(
@@ -332,7 +340,7 @@ export class MarketDataService {
   ): Promise<MarketSnapshotDto> {
     const assets =
       assetFilter && assetFilter.length > 0
-        ? TOP_ASSETS.filter((a) => assetFilter.includes(a.code.toUpperCase()))
+        ? TOP_ASSETS.filter((a) => assetFilter.includes(a.code))
         : TOP_ASSETS;
 
     const priceResults = await Promise.allSettled(
@@ -496,7 +504,7 @@ export class MarketDataService {
     const fallbackAssets =
       assetFilter && assetFilter.length > 0
         ? HARDCODED_FALLBACK.filter((a) =>
-            assetFilter.includes(a.code.toUpperCase()),
+            assetFilter.includes(a.code),
           )
         : HARDCODED_FALLBACK;
 

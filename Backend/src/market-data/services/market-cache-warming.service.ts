@@ -8,6 +8,7 @@ import { MarketCacheService } from './market-cache.service';
 export class MarketCacheWarmingService {
   private readonly logger = new Logger(MarketCacheWarmingService.name);
   private isWarming = false;
+  private readonly inFlight = new Map<string, Promise<unknown>>();
 
   constructor(
     private readonly marketDataService: MarketDataService,
@@ -30,13 +31,15 @@ export class MarketCacheWarmingService {
 
     try {
       // 1. Warm the overall "all-assets" snapshot (bypassCache = true)
-      await this.marketDataService.getMarketSnapshot(undefined, true);
+      await this.warmKey('all-assets', () =>
+        this.marketDataService.getMarketSnapshot(undefined, true),
+      );
       this.logger.debug('Warmed all-assets snapshot');
 
       // 2. Warm individual asset prices in parallel
       const priceResults = await Promise.allSettled(
         TOP_ASSETS.map((asset) =>
-          this.marketDataService.getAssetPrice(asset.code, asset.issuer),
+          this.warmAssetPrice(asset.code, asset.issuer),
         ),
       );
 
@@ -58,6 +61,23 @@ export class MarketCacheWarmingService {
     } finally {
       this.isWarming = false;
     }
+  }
+
+  /** Warm one asset, sharing any warm-up already running for it. */
+  warmAssetPrice(code: string, issuer: string) {
+    return this.warmKey(`${code}:${issuer}`, () =>
+      this.marketDataService.getAssetPrice(code, issuer),
+    );
+  }
+
+  private warmKey<T>(key: string, load: () => Promise<T>): Promise<T> {
+    const pending = this.inFlight.get(key);
+    if (pending) return pending as Promise<T>;
+
+    // Cleared on success and failure so a later call can try again.
+    const work = load().finally(() => this.inFlight.delete(key));
+    this.inFlight.set(key, work);
+    return work;
   }
 
   /**
