@@ -272,7 +272,13 @@ export class WebhookDeliveryService {
       result.errorMessage ?? null,
     );
 
-    if (attempt >= WebhookDeliveryService.MAX_ATTEMPTS) {
+    // Same limit Bull was given when the job was queued; at least one attempt.
+    const maxAttempts = Math.max(
+      1,
+      consumer.maxRetries ?? WebhookDeliveryService.MAX_ATTEMPTS,
+    );
+
+    if (attempt >= maxAttempts) {
       // Max attempts reached — move to dead-letter.
       await this.moveToDeadLetter(event, consumer, attempt, result.errorMessage);
       return;

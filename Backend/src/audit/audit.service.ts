@@ -13,6 +13,8 @@ export interface AuditVerificationResult {
     id: string;
     reason: string;
   }>;
+  /** The earliest broken link in chain order; absent when the chain is valid. */
+  firstInvalid?: { id: string; index: number; reason: string };
 }
 
 /** Number of attempts made when persisting an audit entry. */
@@ -31,7 +33,28 @@ export class AuditService {
     private readonly configService: ConfigService,
   ) {}
 
+  // Tail of the write queue: each entry must see the one written before it.
+  private writeQueue: Promise<unknown> = Promise.resolve();
+
+  /**
+   * Writes are serialised within this process. Several instances sharing a
+   * database would still need a database-level lock.
+   */
   async logAction(
+    action_type: string,
+    actor_id: string,
+    entity_id?: string,
+    metadata?: Record<string, any>,
+  ): Promise<AuditLog> {
+    const write = this.writeQueue.then(() =>
+      this.writeWithRetry(action_type, actor_id, entity_id, metadata),
+    );
+    // A failed write must not block the entries behind it.
+    this.writeQueue = write.catch(() => undefined);
+    return write;
+  }
+
+  private async writeWithRetry(
     action_type: string,
     actor_id: string,
     entity_id?: string,
@@ -66,8 +89,16 @@ export class AuditService {
     entity_id?: string,
     metadata?: Record<string, any>,
   ): Promise<AuditLog> {
-    const timestamp = new Date();
     const previousEntry = await this.getLatestEntry();
+    // Chain order is by timestamp, so two entries must never share one.
+    const timestamp = new Date(
+      previousEntry
+        ? Math.max(
+            Date.now(),
+            new Date(previousEntry.timestamp).getTime() + 1,
+          )
+        : Date.now(),
+    );
     const previousHash = previousEntry?.hash ?? '';
     const log = this.auditRepo.create({
       action_type,
@@ -177,6 +208,12 @@ export class AuditService {
       valid: failures.length === 0,
       checkedEntries: entries.length,
       failures,
+      ...(failures.length > 0 && {
+        firstInvalid: {
+          ...failures[0],
+          index: entries.findIndex((entry) => entry.id === failures[0].id),
+        },
+      }),
     };
   }
 

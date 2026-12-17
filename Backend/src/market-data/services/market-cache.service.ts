@@ -123,7 +123,20 @@ export class MarketCacheService {
     const meta = await this.getMetadata(key, namespace);
     if (!meta) return true;
     const ageMs = Date.now() - meta.createdAt;
-    return ageMs > meta.freshnessTtl * 1000;
+    const stale = ageMs > meta.freshnessTtl * 1000;
+    if (stale) {
+      await this.recordExpiration(namespace);
+    }
+    return stale;
+  }
+
+  /** Callers check staleness once per hit, so this counts once per request. */
+  private async recordExpiration(namespace: CacheNamespace): Promise<void> {
+    try {
+      await this.redisService.client.incr(`${namespace}:stats:expirations`);
+    } catch (error) {
+      this.logger.warn(`Could not record cache expiry: ${error.message}`);
+    }
   }
 
   /**
@@ -248,6 +261,7 @@ export class MarketCacheService {
         this.redisService.client.del(`${namespace}:stats:hits`),
         this.redisService.client.del(`${namespace}:stats:misses`),
         this.redisService.client.del(`${namespace}:stats:total-entries`),
+        this.redisService.client.del(`${namespace}:stats:expirations`),
       ]);
 
       this.logger.log(
@@ -268,7 +282,7 @@ export class MarketCacheService {
    */
   async getStats(namespace: CacheNamespace): Promise<CacheMetrics> {
     try {
-      const [hits, misses, totalKeys] = await Promise.all([
+      const [hits, misses, totalKeys, expirations] = await Promise.all([
         this.redisService.client
           .get(`${namespace}:stats:hits`)
           .then((v) => parseInt(v || '0', 10)),
@@ -283,6 +297,9 @@ export class MarketCacheService {
                 (k) => !k.includes(':stats:') && !k.includes(':metadata'),
               ).length,
           ),
+        this.redisService.client
+          .get(`${namespace}:stats:expirations`)
+          .then((v) => parseInt(v || '0', 10)),
       ]);
 
       const total = hits + misses;
@@ -294,6 +311,7 @@ export class MarketCacheService {
         hitRate,
         totalKeys,
         namespace,
+        expirations,
       };
     } catch (error) {
       this.logger.error(
