@@ -10,6 +10,17 @@ export interface QueueHealthCheckResult {
   failedCount?: number;
 }
 
+/** Bull buffers commands while Redis is down, so each probe needs a deadline. */
+export const QUEUE_PROBE_TIMEOUT_MS = 2000;
+
+const withTimeout = <T>(work: Promise<T>, ms: number): Promise<T> => {
+  let timer: NodeJS.Timeout | undefined;
+  const deadline = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error('Queue probe timed out')), ms);
+  });
+  return Promise.race([work, deadline]).finally(() => clearTimeout(timer));
+};
+
 @Injectable()
 export class QueueHealthIndicator {
   private readonly logger = new Logger(QueueHealthIndicator.name);
@@ -36,10 +47,10 @@ export class QueueHealthIndicator {
       let totalFailed = 0;
 
       for (const queue of queues) {
-        const [waiting, failed] = await Promise.all([
-          queue.getWaitingCount(),
-          queue.getFailedCount(),
-        ]);
+        const [waiting, failed] = await withTimeout(
+          Promise.all([queue.getWaitingCount(), queue.getFailedCount()]),
+          QUEUE_PROBE_TIMEOUT_MS,
+        );
         totalWaiting += waiting;
         totalFailed += failed;
       }
@@ -66,7 +77,7 @@ export class QueueHealthIndicator {
       this.logger.warn(`Queue health check failed: ${err.message}`);
       return {
         status: 'error',
-        message: err.message,
+        message: 'Queue unavailable',
         responseTimeMs: Date.now() - start,
       };
     }

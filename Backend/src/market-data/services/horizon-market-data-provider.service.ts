@@ -2,6 +2,32 @@ import { Injectable, Logger } from '@nestjs/common';
 import { Horizon, Asset } from '@stellar/stellar-sdk';
 import { MarketDataProvider } from './market-data-provider.interface';
 
+const CANONICAL_CODES = ['XLM', 'USDC', 'AQUA', 'yXLM'];
+
+/**
+ * Stellar asset codes are case-sensitive, so only the codes we know are
+ * re-cased. Unknown codes are only trimmed.
+ */
+export function normalizeAssetCode(code: string): string {
+  const trimmed = code.trim();
+  return (
+    CANONICAL_CODES.find(
+      (known) => known.toLowerCase() === trimmed.toLowerCase(),
+    ) ?? trimmed
+  );
+}
+
+/** Account ids are upper-case base32; the native marker is lower-case. */
+export function normalizeIssuer(issuer: string): string {
+  const trimmed = issuer.trim();
+  return trimmed.toLowerCase() === 'native' ? 'native' : trimmed.toUpperCase();
+}
+
+/** Order and duplicates in a filter must not change the cache key. */
+export function normalizeAssetFilter(codes: string[]): string[] {
+  return [...new Set(codes.map(normalizeAssetCode).filter(Boolean))].sort();
+}
+
 @Injectable()
 export class HorizonMarketDataProvider implements MarketDataProvider {
   private readonly logger = new Logger(HorizonMarketDataProvider.name);

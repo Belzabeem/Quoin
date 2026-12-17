@@ -18,6 +18,9 @@ export interface CacheInvalidationEvent {
   reason: string;
 }
 
+/** Namespaces built from market snapshots, cleared together with them. */
+const SNAPSHOT_DEPENDENTS = [CacheNamespace.PRICE_DATA, CacheNamespace.NEWS];
+
 @Injectable()
 export class CacheInvalidationService {
   private readonly logger = new Logger(CacheInvalidationService.name);
@@ -89,11 +92,8 @@ export class CacheInvalidationService {
 
       let invalidatedCount = 0;
 
-      if (event.namespace) {
-        invalidatedCount = await this.cacheService.invalidateNamespace(
-          event.namespace,
-        );
-      } else if (event.pattern && event.namespace) {
+      // The narrower requests must be checked before the whole namespace.
+      if (event.pattern && event.namespace) {
         invalidatedCount = await this.cacheService.invalidateByPattern(
           event.pattern,
           event.namespace,
@@ -103,6 +103,20 @@ export class CacheInvalidationService {
           event.keys,
           event.namespace,
         );
+      } else if (event.namespace) {
+        invalidatedCount = await this.cacheService.invalidateNamespace(
+          event.namespace,
+        );
+      }
+
+      if (
+        event.namespace === CacheNamespace.MARKET_SNAPSHOT &&
+        !event.pattern
+      ) {
+        for (const dependent of SNAPSHOT_DEPENDENTS) {
+          invalidatedCount +=
+            await this.cacheService.invalidateNamespace(dependent);
+        }
       }
 
       this.logger.log(
