@@ -364,6 +364,15 @@ export interface RegistrationFields {
 }
 
 /** The form in the shape the API expects. */
+
+/**
+ * FE-15: trim and uppercase a pasted StrKey before login.
+ * Does not alter signatures or nonces — callers must pass those through unchanged.
+ */
+export function normalizeWalletPublicKey(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
 export function normalizeRegistration({
   username,
   email,

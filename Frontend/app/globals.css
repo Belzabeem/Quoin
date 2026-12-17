@@ -62,3 +62,68 @@ button[aria-busy="true"]:disabled {
   min-width: 0;
   overflow-wrap: anywhere;
 }
+
+
+/* FE-16 — offline status chip on the dashboard */
+.dashboard-offline-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  border-radius: 9999px;
+  border: 1px solid rgb(251 191 36 / 35%);
+  background: rgb(251 191 36 / 12%);
+  padding: 0.2rem 0.65rem;
+  color: rgb(253 230 138);
+  font-weight: 500;
+}
+
+/* FE-17 — empty wallet callout */
+.wallet-empty-state {
+  border-radius: 0.75rem;
+  border: 1px dashed rgb(255 255 255 / 15%);
+  background: rgb(0 0 0 / 25%);
+  padding: 1rem 1.1rem;
+}
+
+/*
+ * FE-20 — respect reduced-motion preferences across landing animations.
+ * Decorative motion is disabled; layout and readable content stay intact.
+ */
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+
+  .hero-motion,
+  .hero-float,
+  .feature-strip-motion {
+    animation: none !important;
+    transform: none !important;
+  }
+}
+
+/* Optional decorative float used when motion is allowed */
+@keyframes hero-float {
+  0%,
+  100% {
+    transform: translateY(0);
+  }
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+.hero-motion {
+  animation: hero-float 6s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .hero-motion {
+    animation: none;
+  }
+}

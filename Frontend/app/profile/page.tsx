@@ -7,7 +7,9 @@ import {
   fetchCurrentUser,
   getToken,
   isUnauthorized,
+  isValidStellarPublicKey,
   normalizeToken,
+  normalizeWalletPublicKey,
   removeToken,
   requestNonce,
   setToken,
@@ -180,8 +182,14 @@ export default function ProfilePage() {
 
   const handleLogin = async (event: React.FormEvent) => {
     event.preventDefault();
-    const key = publicKey.trim();
+    const key = normalizeWalletPublicKey(publicKey);
     if (!key || (challenge && !signature.trim())) return;
+    if (!isValidStellarPublicKey(key)) {
+      setError("Invalid Stellar public key. Check the G… key and try again.");
+      setPublicKey(key);
+      return;
+    }
+    setPublicKey(key);
 
     setIsSigningIn(true);
     setError(null);
@@ -193,7 +201,9 @@ export default function ProfilePage() {
       }
       const result = await walletLogin({
         publicKey: key,
+        // Preserve the exact signature; only trim outer whitespace.
         signature: signature.trim(),
+        // Exact signed nonce — never re-derived or altered.
         nonce: challenge.nonce,
       });
       const token = normalizeToken(result.accessToken);
@@ -286,7 +296,7 @@ export default function ProfilePage() {
         )}
 
         {!user && (
-          <section className="rounded-2xl border border-white/10 bg-black/20 px-6 py-8 mb-6">
+          <section id="wallet-login" className="rounded-2xl border border-white/10 bg-black/20 px-6 py-8 mb-6">
             <h2 className="text-lg font-semibold mb-2">
               Log in to view your profile
             </h2>
@@ -416,42 +426,61 @@ export default function ProfilePage() {
               </dl>
             </section>
 
-            {user.wallets && user.wallets.length > 0 && (
-              <section className="rounded-2xl border border-white/10 bg-black/20 px-6 py-6">
+            <section className="rounded-2xl border border-white/10 bg-black/20 px-6 py-6">
                 <h3 className="text-sm font-semibold text-white/60 uppercase tracking-wider mb-3">
-                  Connected wallets ({user.wallets.length})
+                  Connected wallets
+                  {user.wallets && user.wallets.length > 0
+                    ? ` (${user.wallets.length})`
+                    : ""}
                 </h3>
-                <div className="grid gap-3">
-                  {user.wallets.map((wallet: Wallet) => (
-                    <div
-                      key={wallet.id}
-                      className="rounded-xl border border-white/10 bg-black/50 p-3 text-sm"
-                    >
-                      <div className="flex flex-wrap justify-between items-center gap-2 mb-1">
-                        <span
-                          className="wallet-key font-mono text-xs text-cyan-300"
-                          aria-label={`${wallet.isPrimary ? "Primary wallet" : "Wallet"} public key ${wallet.publicKey}`}
-                        >
-                          {wallet.publicKey}
-                        </span>
-                        <CopyKeyButton publicKey={wallet.publicKey} />
-                        {wallet.isPrimary && (
-                          <span className="text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded">
-                            Primary
+                {user.wallets && user.wallets.length > 0 ? (
+                  <div className="grid gap-3">
+                    {user.wallets.map((wallet: Wallet) => (
+                      <div
+                        key={wallet.id}
+                        className="rounded-xl border border-white/10 bg-black/50 p-3 text-sm"
+                      >
+                        <div className="flex flex-wrap justify-between items-center gap-2 mb-1">
+                          <span
+                            className="wallet-key font-mono text-xs text-cyan-300"
+                            aria-label={`${wallet.isPrimary ? "Primary wallet" : "Wallet"} public key ${wallet.publicKey}`}
+                          >
+                            {wallet.publicKey}
                           </span>
-                        )}
+                          <CopyKeyButton publicKey={wallet.publicKey} />
+                          {wallet.isPrimary && (
+                            <span className="text-xs bg-green-500/20 text-green-400 px-2 py-0.5 rounded">
+                              Primary
+                            </span>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-2 text-xs text-white/50">
+                          <span>Last used:</span>
+                          <span className="truncate">
+                            {formatDateTime(wallet.lastUsed)}
+                          </span>
+                        </div>
                       </div>
-                      <div className="flex items-center gap-2 text-xs text-white/50">
-                        <span>Last used:</span>
-                        <span className="truncate">
-                          {formatDateTime(wallet.lastUsed)}
-                        </span>
-                      </div>
-                    </div>
-                  ))}
-                </div>
+                    ))}
+                  </div>
+                ) : (
+                  <div className="wallet-empty-state" role="status">
+                    <p className="text-sm text-white/80">
+                      No wallet is connected to this account yet.
+                    </p>
+                    <p className="mt-2 text-sm text-white/50">
+                      Connect a Stellar wallet to sign in faster next time and
+                      manage on-chain activity from Quoin.
+                    </p>
+                    <a
+                      href="#wallet-login"
+                      className="mt-4 inline-flex rounded-full border border-cyan-400/40 bg-cyan-500/10 px-4 py-2 text-sm font-medium text-cyan-300 hover:bg-cyan-500/20"
+                    >
+                      Connect a wallet
+                    </a>
+                  </div>
+                )}
               </section>
-            )}
           </>
         )}
       </div>

@@ -26,7 +26,7 @@ export default function FeatureStrip() {
         {FEATURES.map(({ icon, label }) => (
           <div
             key={label}
-            className="flex items-center gap-1.5 text-lg font-medium text-white"
+            className="feature-strip-motion flex items-center gap-1.5 text-lg font-medium text-white"
           >
             <Image
               src={icon}

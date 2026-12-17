@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { isValidStellarPublicKey } from '../../app/lib/auth';
 
 export interface LoginFormProps {
-  onSubmit?: (credentials: { publicKey: string; signature: string; nonce: string }) => Promise<void> | void;
+  onSubmit?: (credentials: {
+    publicKey: string;
+    signature: string;
+    nonce: string;
+  }) => Promise<void> | void;
 }
 
 type FieldKey = 'publicKey' | 'signature' | 'nonce';
@@ -9,12 +14,26 @@ type FieldErrors = Partial<Record<FieldKey, string>>;
 
 const FIELD_ORDER: FieldKey[] = ['publicKey', 'signature', 'nonce'];
 
+/**
+ * Normalize a pasted public key for validation/login:
+ * trim surrounding whitespace and uppercase (StrKey is case-insensitive in
+ * practice but G-keys are stored uppercase). Signature and nonce are left
+ * exactly as the user provided them so the signed message stays valid.
+ */
+export function normalizePublicKeyInput(raw: string): string {
+  return raw.trim().toUpperCase();
+}
+
 function validate(values: Record<FieldKey, string>): FieldErrors {
   const errors: FieldErrors = {};
-  if (!values.publicKey.trim()) errors.publicKey = 'Stellar public key is required.';
-  else if (!/^G[A-Z0-9]{55}$/.test(values.publicKey))
-    errors.publicKey = 'Invalid Stellar public key format.';
+  const key = normalizePublicKeyInput(values.publicKey);
+  if (!key) {
+    errors.publicKey = 'Stellar public key is required.';
+  } else if (!isValidStellarPublicKey(key)) {
+    errors.publicKey = 'Invalid Stellar public key. Check the G… key and try again.';
+  }
   if (!values.signature.trim()) errors.signature = 'Signature is required.';
+  // Nonce is required but must not be altered — only emptiness is checked.
   if (!values.nonce.trim()) errors.nonce = 'Nonce is required.';
   return errors;
 }
@@ -27,9 +46,6 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [submitting, setSubmitting] = useState(false);
 
-  // State updates are async, so a fast double-click/double-Enter can fire a
-  // second submit before `submitting` re-renders the button as disabled. The
-  // ref is set synchronously and blocks that second call.
   const inFlightRef = useRef(false);
   const mountedRef = useRef(true);
   const errorRef = useRef<HTMLDivElement | null>(null);
@@ -55,11 +71,20 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
       return;
     }
 
+    // Trim + uppercase the key only; keep the exact signed nonce and signature.
+    const normalizedKey = normalizePublicKeyInput(publicKey);
+    // Reflect the cleaned key in the field so the user sees what was sent.
+    setPublicKey(normalizedKey);
+
     inFlightRef.current = true;
     setSubmitting(true);
     try {
       if (onSubmit) {
-        await onSubmit({ publicKey, signature, nonce });
+        await onSubmit({
+          publicKey: normalizedKey,
+          signature, // exact
+          nonce, // exact — must match what the wallet signed
+        });
       }
     } catch (err) {
       if (!mountedRef.current) return;
@@ -68,11 +93,8 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
           ? err.message
           : 'Login failed. Please check your credentials and try again.';
       setError(message);
-      // Move focus to the error so it is announced and the user can tab
-      // straight back into the (re-enabled) fields to retry.
       window.setTimeout(() => errorRef.current?.focus(), 0);
     } finally {
-      // Always release the guard so a failed attempt can be retried.
       inFlightRef.current = false;
       if (mountedRef.current) setSubmitting(false);
     }
@@ -83,26 +105,30 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
     return {
       id: key,
       name: key,
-      type: 'text',
+      type: 'text' as const,
       ref: (el: HTMLInputElement | null) => {
         inputRefs.current[key] = el;
       },
       autoComplete,
-      autoCapitalize: 'none',
-      autoCorrect: 'off',
+      autoCapitalize: 'none' as const,
+      autoCorrect: 'off' as const,
       spellCheck: false,
       required: true,
-      'aria-required': true,
+      'aria-required': true as const,
       'aria-invalid': message ? true : undefined,
       'aria-describedby': message ? `${key}-error` : undefined,
       'aria-errormessage': message ? `${key}-error` : undefined,
       disabled: submitting,
-    } as const;
+    };
   };
 
   const renderFieldError = (key: FieldKey) =>
     fieldErrors[key] ? (
-      <p id={`${key}-error`} className="login-field-error" style={{ color: 'red', margin: '0.25rem 0 0' }}>
+      <p
+        id={`${key}-error`}
+        className="login-field-error"
+        style={{ color: 'red', margin: '0.25rem 0 0' }}
+      >
         {fieldErrors[key]}
       </p>
     ) : null;
@@ -134,6 +160,13 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
             setPublicKey(e.target.value);
             clearFieldError('publicKey');
           }}
+          onBlur={() => {
+            // Soft-normalize on blur so pasted keys with whitespace clean up
+            // without fighting mid-edit typing.
+            const next = normalizePublicKeyInput(publicKey);
+            if (next !== publicKey) setPublicKey(next);
+          }}
+          placeholder="G…"
         />
         {renderFieldError('publicKey')}
       </div>
@@ -165,7 +198,7 @@ export const LoginForm: React.FC<LoginFormProps> = ({ onSubmit }) => {
       </div>
 
       <button type="submit" disabled={submitting} aria-busy={submitting}>
-        {submitting ? 'Logging in...' : 'Log in'}
+        {submitting ? 'Signing in…' : 'Sign in'}
       </button>
     </form>
   );
