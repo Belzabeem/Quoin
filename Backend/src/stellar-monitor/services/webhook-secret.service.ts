@@ -60,6 +60,14 @@ export class WebhookSecretService {
     );
   }
 
+  /**
+   * The only view of a secret that may leave the service: whether one is set,
+   * never the plaintext or the ciphertext.
+   */
+  describe(stored: string | undefined): { hasSecret: boolean; secret: string | null } {
+    return { hasSecret: !!stored, secret: stored ? '********' : null };
+  }
+
   /** Sign a payload with the given (plaintext) secret using HMAC-SHA256. */
   sign(payload: string, plaintextSecret: string): string {
     return createHmac('sha256', plaintextSecret).update(payload).digest('hex');

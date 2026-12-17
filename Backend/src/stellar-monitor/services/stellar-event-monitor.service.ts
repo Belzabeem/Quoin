@@ -54,6 +54,10 @@ interface HorizonManageOfferOperation {
   };
 }
 
+type StreamKind = 'payment' | 'offer';
+
+const RESTART_DELAY_MS = 5000;
+
 @Injectable()
 export class StellarEventMonitorService
   implements OnModuleInit, OnModuleDestroy
@@ -64,6 +68,16 @@ export class StellarEventMonitorService
   private offerStream: (() => void) | null = null;
   private isMonitoring = false;
   private lastLedgerSequence = 0;
+  // Paging token of the last stored operation, per stream.
+  private cursors: Record<StreamKind, string> = {
+    payment: 'now',
+    offer: 'now',
+  };
+  private queues: Record<StreamKind, Promise<void>> = {
+    payment: Promise.resolve(),
+    offer: Promise.resolve(),
+  };
+  private generations: Record<StreamKind, number> = { payment: 0, offer: 0 };
 
   constructor(
     private readonly eventStorageService: EventStorageService,
@@ -105,6 +119,8 @@ export class StellarEventMonitorService
       this.logger.log(
         `Starting monitoring from ledger ${this.lastLedgerSequence}`,
       );
+
+      await this.restoreCursors();
 
       // Start streaming payments
       this.startPaymentStream();
@@ -154,15 +170,12 @@ export class StellarEventMonitorService
   private startPaymentStream(): void {
     this.paymentStream = this.horizonServer
       .payments()
-      .cursor('now')
+      .cursor(this.cursors.payment)
       .stream({
         onmessage: (payment: any) => {
-          this.handlePaymentEvent(payment).catch((error) => {
-            this.logger.error(
-              `Error handling payment event: ${error.message}`,
-              error.stack,
-            );
-          });
+          void this.enqueue('payment', payment.paging_token, () =>
+            this.handlePaymentEvent(payment),
+          );
         },
         onerror: (event: MessageEvent) => {
           const error = event as unknown as Error;
@@ -184,7 +197,7 @@ export class StellarEventMonitorService
   private startOfferStream(): void {
     this.offerStream = this.horizonServer
       .operations()
-      .cursor('now')
+      .cursor(this.cursors.offer)
       .stream({
         onmessage: (offer: any) => {
           // Filter for manage offer operations
@@ -192,12 +205,9 @@ export class StellarEventMonitorService
             offer.type === 'manage_sell_offer' ||
             offer.type === 'manage_buy_offer'
           ) {
-            this.handleOfferEvent(offer).catch((error) => {
-              this.logger.error(
-                `Error handling offer event: ${error.message}`,
-                error.stack,
-              );
-            });
+            void this.enqueue('offer', offer.paging_token, () =>
+              this.handleOfferEvent(offer),
+            );
           }
         },
         onerror: (event: MessageEvent) => {
@@ -217,28 +227,100 @@ export class StellarEventMonitorService
       });
   }
 
-  private async handlePaymentEvent(payment: any): Promise<void> {
-    try {
-      const eventData = {
-        id: uuidv4(),
-        eventType: EventType.PAYMENT,
-        ledgerSequence: payment.transaction_attr.ledger,
-        timestamp: new Date(payment.created_at).toISOString(),
-        transactionHash: payment.transaction_hash,
-        sourceAccount: payment.from,
-        payload: {
-          amount: payment.amount,
-          assetType: payment.asset_type,
-          assetCode: payment.asset_code,
-          assetIssuer: payment.asset_issuer,
-          from: payment.from,
-          to: payment.to,
-          memo: payment.transaction_attr.memo,
-          memoType: payment.transaction_attr.memo_type,
-        },
-      };
+  /**
+   * The cursor is stored inside each event, so it is committed exactly when the
+   * event is. Read it back to resume after a restart.
+   */
+  private async restoreCursors(): Promise<void> {
+    const recent = await this.eventStorageService.getRecentEvents(200);
+    const kinds: Array<[StreamKind, EventType]> = [
+      ['payment', EventType.PAYMENT],
+      ['offer', EventType.OFFER],
+    ];
 
-      const savedEvent = await this.eventStorageService.saveEvent(eventData);
+    for (const [kind, eventType] of kinds) {
+      const tokens = recent
+        .filter((event) => event.eventType === eventType)
+        .map((event) => event.payload?.pagingToken as string | undefined)
+        .filter((token): token is string => !!token)
+        .map((token) => BigInt(token));
+      if (tokens.length > 0) {
+        this.cursors[kind] = String(
+          tokens.reduce((max, token) => (token > max ? token : max)),
+        );
+      }
+    }
+  }
+
+  /** Stores one operation at a time so the cursor never skips a failed one. */
+  private enqueue(
+    kind: StreamKind,
+    pagingToken: string,
+    handle: () => Promise<void>,
+  ): Promise<void> {
+    const generation = this.generations[kind];
+    this.queues[kind] = this.queues[kind].then(async () => {
+      // Left over from a stream that was abandoned after a failed write.
+      if (generation !== this.generations[kind]) return;
+      try {
+        await handle();
+        this.cursors[kind] = pagingToken;
+      } catch (error) {
+        this.logger.error(
+          `Could not store ${kind} event ${pagingToken}: ${error.message}`,
+          error.stack,
+        );
+        this.restartStream(kind, pagingToken);
+      }
+    });
+    return this.queues[kind];
+  }
+
+  private restartStream(kind: StreamKind, failedToken: string): void {
+    this.generations[kind] += 1;
+    if (this.cursors[kind] === 'now') {
+      // Nothing stored yet: resume just before the operation that failed.
+      this.cursors[kind] = String(BigInt(failedToken) - 1n);
+    }
+
+    if (kind === 'payment') {
+      this.paymentStream?.();
+      this.paymentStream = null;
+    } else {
+      this.offerStream?.();
+      this.offerStream = null;
+    }
+
+    setTimeout(() => {
+      if (!this.isMonitoring) return;
+      if (kind === 'payment') this.startPaymentStream();
+      else this.startOfferStream();
+    }, RESTART_DELAY_MS);
+  }
+
+  private async handlePaymentEvent(payment: any): Promise<void> {
+    const eventData = {
+      id: uuidv4(),
+      eventType: EventType.PAYMENT,
+      ledgerSequence: payment.transaction_attr.ledger,
+      timestamp: new Date(payment.created_at).toISOString(),
+      transactionHash: payment.transaction_hash,
+      sourceAccount: payment.from,
+      payload: {
+        amount: payment.amount,
+        assetType: payment.asset_type,
+        assetCode: payment.asset_code,
+        assetIssuer: payment.asset_issuer,
+        from: payment.from,
+        to: payment.to,
+        memo: payment.transaction_attr.memo,
+        memoType: payment.transaction_attr.memo_type,
+        pagingToken: payment.paging_token,
+      },
+    };
+
+    const savedEvent = await this.eventStorageService.saveEvent(eventData);
+    try {
       await this.webhookDeliveryService.queueEventForDelivery(savedEvent);
 
       this.logger.debug(
@@ -246,37 +328,38 @@ export class StellarEventMonitorService
       );
     } catch (error) {
       this.logger.error(
-        `Failed to process payment event: ${error.message}`,
+        `Failed to queue payment event: ${error.message}`,
         error.stack,
       );
     }
   }
 
   private async handleOfferEvent(offer: any): Promise<void> {
-    try {
-      const eventData = {
-        id: uuidv4(),
-        eventType: EventType.OFFER,
-        ledgerSequence: offer.transaction_attr.ledger,
-        timestamp: new Date(offer.created_at).toISOString(),
-        transactionHash: offer.transaction_hash,
-        sourceAccount: offer.source_account,
-        payload: {
-          offerId: offer.offer_id?.toString(),
-          seller: offer.source_account,
-          sellingAssetType: offer.selling_asset_type,
-          sellingAssetCode: offer.selling_asset_code,
-          sellingAssetIssuer: offer.selling_asset_issuer,
-          buyingAssetType: offer.buying_asset_type,
-          buyingAssetCode: offer.buying_asset_code,
-          buyingAssetIssuer: offer.buying_asset_issuer,
-          amount: offer.amount,
-          price: offer.price,
-          type: this.determineOfferType(offer),
-        },
-      };
+    const eventData = {
+      id: uuidv4(),
+      eventType: EventType.OFFER,
+      ledgerSequence: offer.transaction_attr.ledger,
+      timestamp: new Date(offer.created_at).toISOString(),
+      transactionHash: offer.transaction_hash,
+      sourceAccount: offer.source_account,
+      payload: {
+        offerId: offer.offer_id?.toString(),
+        seller: offer.source_account,
+        sellingAssetType: offer.selling_asset_type,
+        sellingAssetCode: offer.selling_asset_code,
+        sellingAssetIssuer: offer.selling_asset_issuer,
+        buyingAssetType: offer.buying_asset_type,
+        buyingAssetCode: offer.buying_asset_code,
+        buyingAssetIssuer: offer.buying_asset_issuer,
+        amount: offer.amount,
+        price: offer.price,
+        type: this.determineOfferType(offer),
+        pagingToken: offer.paging_token,
+      },
+    };
 
-      const savedEvent = await this.eventStorageService.saveEvent(eventData);
+    const savedEvent = await this.eventStorageService.saveEvent(eventData);
+    try {
       await this.webhookDeliveryService.queueEventForDelivery(savedEvent);
 
       this.logger.debug(
@@ -284,7 +367,7 @@ export class StellarEventMonitorService
       );
     } catch (error) {
       this.logger.error(
-        `Failed to process offer event: ${error.message}`,
+        `Failed to queue offer event: ${error.message}`,
         error.stack,
       );
     }

@@ -122,11 +122,15 @@ export class ConsumerManagementService {
    * Rotates the signing secret for a consumer. The new plaintext secret is
    * encrypted and persisted atomically; the old value is overwritten.
    */
-  async rotateSecret(id: string, newSecret: string): Promise<void> {
+  async rotateSecret(
+    id: string,
+    newSecret: string,
+  ): Promise<{ hasSecret: boolean; secret: string | null }> {
     const consumer = await this.getConsumerById(id);
     consumer.secret = this.webhookSecretService.encrypt(newSecret);
     await this.consumerRepository.save(consumer);
     this.logger.log(`Rotated secret for consumer ${id}`);
+    return this.webhookSecretService.describe(consumer.secret);
   }
 
   async deleteConsumer(id: string): Promise<void> {

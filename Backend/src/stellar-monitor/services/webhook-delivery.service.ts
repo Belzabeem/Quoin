@@ -250,12 +250,17 @@ export class WebhookDeliveryService {
       null,
     );
 
+    await this.settleEvent(event.id);
+  }
+
+  /** The job's copy of the event is stale, so the stored one is consulted. */
+  private async settleEvent(eventId: string): Promise<void> {
     const activeConsumers =
       await this.consumerManagementService.getActiveConsumers();
-    const deliveredCount = (event.deliveredTo?.length || 0) + 1;
-    if (deliveredCount >= activeConsumers.length) {
-      await this.eventStorageService.markEventAsProcessed(event.id);
-    }
+    await this.eventStorageService.markProcessedIfSettled(
+      eventId,
+      activeConsumers.map((active) => active.id),
+    );
   }
 
   private async handleFailedDelivery(
@@ -302,6 +307,8 @@ export class WebhookDeliveryService {
       consumer.id,
       errorMessage,
     );
+
+    await this.settleEvent(event.id);
 
     this.logger.error(
       `Event ${event.id} moved to dead-letter for consumer ${consumer.id} after ${attempt} attempt(s): ${errorMessage ?? 'unknown error'}`,
