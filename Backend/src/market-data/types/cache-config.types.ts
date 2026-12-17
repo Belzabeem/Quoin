@@ -10,6 +10,7 @@ export interface CacheMetrics {
   hitRate: number;
   totalKeys: number;
   namespace: string;
+  expirations?: number;
 }
 
 export interface CacheInvalidationEvent {

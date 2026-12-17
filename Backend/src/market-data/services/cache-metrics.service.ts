@@ -20,6 +20,7 @@ export class CacheMetricsService {
       misses: stats.misses,
       hitRate: stats.hitRate,
       totalKeys: stats.totalKeys,
+      expirations: stats.expirations ?? 0,
       namespace: stats.namespace,
       timestamp: new Date(),
     };
@@ -43,6 +44,7 @@ export class CacheMetricsService {
         misses: ns.misses,
         hitRate: ns.hitRate,
         totalKeys: ns.totalKeys,
+        expirations: ns.expirations ?? 0,
         namespace: ns.namespace,
         timestamp: new Date(),
       }),
@@ -93,6 +95,7 @@ export class CacheMetricsService {
       this.logger.log(`\n[${ns.namespace}]`);
       this.logger.log(`  Hits: ${ns.hits}`);
       this.logger.log(`  Misses: ${ns.misses}`);
+      this.logger.log(`  Expirations: ${ns.expirations ?? 0}`);
       this.logger.log(`  Hit Rate: ${(ns.hitRate * 100).toFixed(2)}%`);
       this.logger.log(`  Total Keys: ${ns.totalKeys}`);
     }

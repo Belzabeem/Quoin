@@ -13,6 +13,9 @@ export class CacheStatsDto {
   @ApiProperty({ description: 'Total number of cached keys' })
   totalKeys: number;
 
+  @ApiPropertyOptional({ description: 'Hits that were past their freshness TTL' })
+  expirations?: number;
+
   @ApiProperty({ description: 'Cache namespace' })
   namespace: string;
 
