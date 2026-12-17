@@ -7,7 +7,13 @@ use soroban_sdk::{
     token::StellarAssetClient,
     vec, Address, Env,
 };
-use crate::{AmmContract, AmmContractClient, fees::record_price_sample, PoolKey};
+use crate::{
+    AmmContract, AmmContractClient, PoolKey,
+    fees::{
+        record_price_sample, FEE_TIER_HIGH, FEE_TIER_LOW, FEE_TIER_MID,
+        MAX_FEE_TIER_BPS, MIN_FEE_TIER_BPS,
+    },
+};
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 
@@ -98,9 +104,16 @@ fn test_invalid_fee_tier_fails() {
     let env = Env::default();
     env.ledger().with_mut(|l| l.timestamp = 1000);
     let (client, admin, _, _) = setup(&env);
-    let (ta, tb) = make_tokens(&env, &admin);
-    let result = client.try_create_pool(&admin, &ta, &tb, &99u32, &(1i128 << 64));
-    assert!(result.is_err());
+
+    for fee_tier in [MIN_FEE_TIER_BPS - 1, 99, MAX_FEE_TIER_BPS + 1, u32::MAX] {
+        let (ta, tb) = make_tokens(&env, &admin);
+        assert!(
+            client
+                .try_create_pool(&admin, &ta, &tb, &fee_tier, &(1i128 << 64))
+                .is_err(),
+            "fee tier {fee_tier} should be rejected"
+        );
+    }
 }
 
 #[test]
@@ -383,13 +396,16 @@ fn test_all_three_fee_tiers_create_pools() {
     let (client, admin, _, _) = setup(&env);
     let init_sqrt: i128 = 1i128 << 64;
 
-    for tier in [5u32, 30u32, 100u32] {
+    for tier in [FEE_TIER_LOW, FEE_TIER_MID, FEE_TIER_HIGH] {
         let (ta, tb) = make_tokens(&env, &admin);
         client.create_pool(&admin, &ta, &tb, &tier, &init_sqrt);
         let pool = client.get_pool(&ta, &tb).unwrap();
         assert_eq!(pool.fee_tier, tier);
         assert_eq!(pool.dynamic_fee_bps, tier);
     }
+
+    assert!(crate::fees::is_valid_fee_tier(MIN_FEE_TIER_BPS));
+    assert!(crate::fees::is_valid_fee_tier(MAX_FEE_TIER_BPS));
 }
 
 // ── CT-29: position accounting on partial / full / repeated withdrawals ───────

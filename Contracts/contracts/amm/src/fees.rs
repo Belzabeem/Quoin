@@ -28,6 +28,8 @@ use crate::PoolKey;
 pub const FEE_TIER_LOW: u32 = 5;
 pub const FEE_TIER_MID: u32 = 30;
 pub const FEE_TIER_HIGH: u32 = 100;
+pub const MIN_FEE_TIER_BPS: u32 = FEE_TIER_LOW;
+pub const MAX_FEE_TIER_BPS: u32 = FEE_TIER_HIGH;
 
 /// Maximum additional fee premium that volatility can add (50 bps = 0.50%).
 pub const MAX_FEE_PREMIUM_BPS: u32 = 50;
@@ -46,7 +48,8 @@ pub const ORACLE_PERIOD_SECS: u64 = 3_600;
 
 /// Returns `true` if `fee_tier` is one of the three supported values.
 pub fn is_valid_fee_tier(fee_tier: u32) -> bool {
-    matches!(fee_tier, FEE_TIER_LOW | FEE_TIER_MID | FEE_TIER_HIGH)
+    (MIN_FEE_TIER_BPS..=MAX_FEE_TIER_BPS).contains(&fee_tier)
+        && matches!(fee_tier, FEE_TIER_LOW | FEE_TIER_MID | FEE_TIER_HIGH)
 }
 
 // ─── Oracle storage ───────────────────────────────────────────────────────────
