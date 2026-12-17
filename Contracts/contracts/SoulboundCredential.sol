@@ -131,6 +131,8 @@ contract SoulboundCredential is ERC721, Ownable {
         uint256 newTokenId,
         uint64 expiresAt
     ) external onlyOwner {
+        // Fail before anything is burned or written.
+        require(newHolder != address(0), "SBT: new holder is zero address");
         require(!_exists(newTokenId), "SBT: new token already exists");
         if (newTokenId != oldTokenId) {
             require(!_everMinted[newTokenId], "SBT: token already minted");
