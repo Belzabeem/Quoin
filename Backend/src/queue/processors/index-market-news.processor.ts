@@ -27,6 +27,8 @@ interface NewsItem {
 @Processor('index-market-news')
 export class IndexMarketNewsProcessor {
   private readonly logger = new Logger(IndexMarketNewsProcessor.name);
+  // Stand-in index keyed by article id, so a retry cannot add a second copy.
+  private readonly index = new Map<string, NewsItem>();
 
   constructor(
     @InjectQueue('failed-jobs') private readonly dlqQueue: Queue,
@@ -115,6 +117,7 @@ export class IndexMarketNewsProcessor {
       await this.dlqQueue.add({
         originalQueue: 'index-market-news',
         originalJobId: job.id,
+        attemptsMade: job.attemptsMade,
         failedReason: err.message,
         payload: job.data,
       });
@@ -132,7 +135,8 @@ export class IndexMarketNewsProcessor {
         const newsItems: NewsItem[] = [];
         for (let i = 0; i < (limit || 10); i++) {
           newsItems.push({
-            id: `news-${Date.now()}-${i}`,
+            // Derived from the request so a retry produces the same ids.
+            id: `news-${source}-${startDate ?? ''}-${endDate ?? ''}-${i}`,
             title: `Market News ${i + 1} from ${source}`,
             content: `This is a sample news article about market trends and opportunities from ${source}.`,
             source,
@@ -166,6 +170,9 @@ export class IndexMarketNewsProcessor {
       setTimeout(() => {
         const failedCount = Math.floor(newsItems.length * 0.05);
         const indexedCount = newsItems.length - failedCount;
+        for (const item of newsItems.slice(0, indexedCount)) {
+          if (!this.index.has(item.id)) this.index.set(item.id, item);
+        }
         resolve({ indexedCount, failedCount });
       }, 1500);
     });

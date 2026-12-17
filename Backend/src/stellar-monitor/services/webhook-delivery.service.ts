@@ -72,6 +72,8 @@ export class WebhookDeliveryService {
       return;
     }
 
+    let queueError: unknown;
+
     for (const consumer of activeConsumers) {
       const key = this.deliveryKey(event.id, consumer.id);
       if (this.delivered.has(key) || this.inFlight.has(key)) {
@@ -81,15 +83,30 @@ export class WebhookDeliveryService {
         continue;
       }
       this.inFlight.add(key);
-      await this.deliveryQueue.add(
-        { event, consumer },
-        {
-          attempts: consumer.maxRetries,
-          backoff: { type: 'exponential', delay: 1000 },
-          removeOnComplete: true,
-        },
-      );
+      try {
+        await this.deliveryQueue.add(
+          { event, consumer },
+          {
+            attempts: consumer.maxRetries,
+            backoff: { type: 'exponential', delay: 1000 },
+            removeOnComplete: true,
+          },
+        );
+      } catch (error) {
+        // Nothing was queued, so release the key and let a later retry in.
+        this.inFlight.delete(key);
+        this.logger.error(
+          `Could not queue event ${event.id} for consumer ${consumer.id}: ${error.message}`,
+        );
+        queueError ??= error;
+        continue;
+      }
       this.logger.debug(`Queued event ${event.id} for consumer ${consumer.id}`);
+    }
+
+    // The other consumers were still tried; now let the caller see the failure.
+    if (queueError) {
+      throw queueError;
     }
   }
 
@@ -189,11 +206,16 @@ export class WebhookDeliveryService {
       deliveredAt: new Date().toISOString(),
     };
 
-    const body = JSON.stringify(payload);
+    // Serialised once: these bytes are both signed and sent.
+    const body = Buffer.from(JSON.stringify(payload), 'utf8');
 
     const config: AxiosRequestConfig = {
       timeout: consumer.timeoutMs,
+      // A redirect target has not passed URL validation, so never follow it.
+      // The 3xx response is treated as a failed delivery.
+      maxRedirects: 0,
       headers: {
+        'Content-Type': 'application/json',
         'X-Stellar-Event-ID': event.id,
         'X-Stellar-Event-Type': event.eventType,
         'X-Delivery-Attempt': attempt.toString(),
@@ -250,12 +272,17 @@ export class WebhookDeliveryService {
       null,
     );
 
+    await this.settleEvent(event.id);
+  }
+
+  /** The job's copy of the event is stale, so the stored one is consulted. */
+  private async settleEvent(eventId: string): Promise<void> {
     const activeConsumers =
       await this.consumerManagementService.getActiveConsumers();
-    const deliveredCount = (event.deliveredTo?.length || 0) + 1;
-    if (deliveredCount >= activeConsumers.length) {
-      await this.eventStorageService.markEventAsProcessed(event.id);
-    }
+    await this.eventStorageService.markProcessedIfSettled(
+      eventId,
+      activeConsumers.map((active) => active.id),
+    );
   }
 
   private async handleFailedDelivery(
@@ -309,6 +336,8 @@ export class WebhookDeliveryService {
       errorMessage,
     );
 
+    await this.settleEvent(event.id);
+
     this.logger.error(
       `Event ${event.id} moved to dead-letter for consumer ${consumer.id} after ${attempt} attempt(s): ${errorMessage ?? 'unknown error'}`,
     );
@@ -324,7 +353,10 @@ export class WebhookDeliveryService {
     return delays[index];
   }
 
-  private generateSignature(payload: string, secret: string): string {
+  private generateSignature(
+    payload: string | Buffer,
+    secret: string,
+  ): string {
     return createHmac('sha256', secret).update(payload).digest('hex');
   }
 

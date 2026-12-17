@@ -115,7 +115,11 @@ export class EventStorageService {
           event.deliveredTo.push(consumerId);
         }
       }
-    } else if (status === DeliveryStatus.FAILED && consumerId) {
+    } else if (
+      (status === DeliveryStatus.FAILED ||
+        status === DeliveryStatus.DEAD_LETTER) &&
+      consumerId
+    ) {
       event.failedDeliveries = event.failedDeliveries || [];
       if (!event.failedDeliveries.includes(consumerId)) {
         event.failedDeliveries.push(consumerId);
@@ -127,6 +131,29 @@ export class EventStorageService {
     }
 
     return this.eventRepository.save(event);
+  }
+
+  /**
+   * Marks the event processed only when every listed consumer has either
+   * received it or permanently failed.
+   */
+  async markProcessedIfSettled(
+    eventId: string,
+    consumerIds: string[],
+  ): Promise<boolean> {
+    const event = await this.getEventById(eventId);
+    if (!event) {
+      throw new Error(`Event ${eventId} not found`);
+    }
+
+    const terminal = new Set([
+      ...(event.deliveredTo ?? []),
+      ...(event.failedDeliveries ?? []),
+    ]);
+    if (!consumerIds.every((id) => terminal.has(id))) return false;
+
+    await this.markEventAsProcessed(eventId);
+    return true;
   }
 
   async markEventAsProcessed(eventId: string): Promise<StellarEvent> {

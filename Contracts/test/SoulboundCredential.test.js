@@ -273,6 +273,14 @@ describe("SoulboundCredential", function () {
   // ── Reissuance ────────────────────────────────────────────────────────
 
   describe("Reissuance", function () {
+    it("should reject the zero address and keep the old token", async () => {
+      await sbt.issue(alice.address, TOKEN_ID, FUTURE);
+      await expect(sbt.reissue(ethers.ZeroAddress, TOKEN_ID, 2, FUTURE))
+        .to.be.revertedWith("SBT: new holder is zero address");
+      expect(await sbt.ownerOf(TOKEN_ID)).to.equal(alice.address);
+      expect(await sbt.valid(TOKEN_ID)).to.equal(true);
+    });
+
     it("should reissue by burning old and minting new", async () => {
       await sbt.issue(alice.address, TOKEN_ID, FUTURE);
       const newTokenId = 2;

@@ -134,7 +134,14 @@ export class QueueService {
         `${queueName}:${jobName}`,
         data as Record<string, any>,
       );
-      await this.idempotencyGuard.acquireIdempotencyKey(idempotencyKey, job.id);
+      try {
+        await this.idempotencyGuard.acquireIdempotencyKey(idempotencyKey, job.id);
+      } catch (error) {
+        // Bull already has the job; failing here would invite a second copy.
+        this.logger.warn(
+          `Job ${job.id} queued without idempotency claim: ${error.message}`,
+        );
+      }
     }
 
     // Resolve backoff parameters from options or defaults
@@ -294,25 +301,43 @@ export class QueueService {
     const dlqKey = `${this.DLQ_PREFIX}${queueName}`;
     const dlqData = await this.redisService.client.lRange(dlqKey, 0, limit - 1);
     const requeuedJobs: Job[] = [];
+    const queue = this.getQueueByName(queueName);
+    // Entries up to and including the last one Bull accepted.
+    let consumed = 0;
+    let rejection: unknown;
 
-    for (const item of dlqData) {
+    for (const [index, item] of dlqData.entries()) {
+      let jobData: any;
       try {
-        const jobData = JSON.parse(item);
-        const queue = this.getQueueByName(queueName);
+        jobData = JSON.parse(item);
+      } catch (error) {
+        this.logger.error(`Failed to requeue DLQ item: ${error.message}`);
+        continue;
+      }
+
+      try {
         const newJob = await queue.add(jobData.name, jobData.data, {
           removeOnComplete: false,
           removeOnFail: false,
           attempts: jobData.maxAttempts || 3,
         });
         requeuedJobs.push(newJob);
+        consumed = index + 1;
       } catch (error) {
+        // Stop here so the trim below cannot drop the rejected entry.
         this.logger.error(`Failed to requeue DLQ item: ${error.message}`);
+        rejection = error;
+        break;
       }
     }
 
     // Remove requeued items from DLQ
-    if (requeuedJobs.length > 0) {
-      await this.redisService.client.lTrim(dlqKey, requeuedJobs.length, -1);
+    if (consumed > 0) {
+      await this.redisService.client.lTrim(dlqKey, consumed, -1);
+    }
+
+    if (rejection) {
+      throw rejection;
     }
 
     return requeuedJobs;

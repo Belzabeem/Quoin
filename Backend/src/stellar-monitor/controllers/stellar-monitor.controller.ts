@@ -168,14 +168,14 @@ export class StellarMonitorController {
   @Post('consumers/:id/rotate-secret')
   @ApiOperation({ summary: 'Rotate the signing secret for a webhook consumer' })
   @ApiParam({ name: 'id', description: 'Consumer ID' })
-  @ApiResponse({ status: 204, description: 'Secret rotated successfully' })
+  @ApiResponse({ status: 201, description: 'Masked secret metadata' })
   @ApiResponse({ status: 404, description: 'Consumer not found' })
   async rotateSecret(
     @Param('id') id: string,
     @Body() body: RotateSecretDto,
-  ): Promise<void> {
+  ): Promise<{ hasSecret: boolean; secret: string | null }> {
     try {
-      await this.consumerService.rotateSecret(id, body.secret);
+      return await this.consumerService.rotateSecret(id, body.secret);
     } catch (error) {
       throw new HttpException(error.message, HttpStatus.NOT_FOUND);
     }

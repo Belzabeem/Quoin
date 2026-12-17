@@ -11,6 +11,7 @@ import { CreateConsumerDto } from '../dto/create-consumer.dto';
 import { UpdateConsumerDto } from '../dto/update-consumer.dto';
 import { ConsumerStatus } from '../types/stellar.types';
 import { WebhookSecretService } from './webhook-secret.service';
+import { IsSafeWebhookUrlConstraint } from '../validators/is-safe-webhook-url.validator';
 
 @Injectable()
 export class ConsumerManagementService {
@@ -93,6 +94,9 @@ export class ConsumerManagementService {
   ): Promise<WebhookConsumer> {
     const consumer = await this.getConsumerById(id);
 
+    // Everything is checked before the loaded consumer is touched.
+    this.assertValidUpdate(updateDto);
+
     // Check if URL is being updated and conflicts with existing consumer
     if (updateDto.url && updateDto.url !== consumer.url) {
       const existingConsumer = await this.consumerRepository.findOne({
@@ -106,7 +110,9 @@ export class ConsumerManagementService {
       }
     }
 
-    const update: Partial<WebhookConsumer> = { ...updateDto };
+    const update: Partial<WebhookConsumer> = Object.fromEntries(
+      Object.entries(updateDto).filter(([, value]) => value !== undefined),
+    );
     if (updateDto.secret) {
       update.secret = this.webhookSecretService.encrypt(updateDto.secret);
     }
@@ -118,15 +124,44 @@ export class ConsumerManagementService {
     return updatedConsumer;
   }
 
+  private assertValidUpdate(dto: UpdateConsumerDto): void {
+    const inRange = (value: unknown, min: number, max: number) =>
+      Number.isInteger(value) &&
+      (value as number) >= min &&
+      (value as number) <= max;
+
+    if (dto.timeoutMs !== undefined && !inRange(dto.timeoutMs, 1000, 30000)) {
+      throw new BadRequestException(
+        'timeoutMs must be an integer from 1000 to 30000',
+      );
+    }
+    if (dto.maxRetries !== undefined && !inRange(dto.maxRetries, 0, 20)) {
+      throw new BadRequestException('maxRetries must be an integer from 0 to 20');
+    }
+    if (
+      dto.url !== undefined &&
+      !new IsSafeWebhookUrlConstraint().validate(dto.url)
+    ) {
+      throw new BadRequestException('url must be a public http(s) URL');
+    }
+    if (dto.secret !== undefined && !dto.secret) {
+      throw new BadRequestException('secret must not be empty');
+    }
+  }
+
   /**
    * Rotates the signing secret for a consumer. The new plaintext secret is
    * encrypted and persisted atomically; the old value is overwritten.
    */
-  async rotateSecret(id: string, newSecret: string): Promise<void> {
+  async rotateSecret(
+    id: string,
+    newSecret: string,
+  ): Promise<{ hasSecret: boolean; secret: string | null }> {
     const consumer = await this.getConsumerById(id);
     consumer.secret = this.webhookSecretService.encrypt(newSecret);
     await this.consumerRepository.save(consumer);
     this.logger.log(`Rotated secret for consumer ${id}`);
+    return this.webhookSecretService.describe(consumer.secret);
   }
 
   async deleteConsumer(id: string): Promise<void> {
