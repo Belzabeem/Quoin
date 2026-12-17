@@ -29,6 +29,7 @@ describe('ConsumerManagementService', () => {
   const mockSecretService = {
     encrypt: jest.fn((s: string) => `enc:${s}`),
     decrypt: jest.fn((s: string) => s.replace(/^enc:/, '')),
+    describe: jest.fn(() => ({ hasSecret: true, secret: '********' })),
   };
 
   beforeEach(async () => {
