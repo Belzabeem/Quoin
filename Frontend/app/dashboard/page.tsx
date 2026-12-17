@@ -2,7 +2,6 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import Navbar from "../components/Navbar";
-import { fetchCurrentUser, getToken, removeToken, type User } from "../lib/auth";
 import { formatDateTime } from "../lib/format";
 import {
   fetchCurrentUser,
@@ -12,7 +11,7 @@ import {
   type User,
 } from "../lib/auth";
 
-/** How often the dashboard re-fetches while the tab is visible. */
+/** How often the dashboard re-fetches while the tab is visible and online. */
 const REFRESH_INTERVAL_MS = 10_000;
 
 type SortKey = "label" | "value";
@@ -28,6 +27,7 @@ export default function DashboardPage() {
   const [error, setError] = useState<string | null>(null);
   const [isLoading, setIsLoading] = useState(true);
   const [lastUpdated, setLastUpdated] = useState<Date | null>(null);
+  const [isOffline, setIsOffline] = useState(false);
   const [sortKey, setSortKey] = useState<SortKey>("label");
   const [sortDirection, setSortDirection] = useState<SortDirection>("asc");
   const inFlightRef = useRef(false);
@@ -40,43 +40,64 @@ export default function DashboardPage() {
       setIsLoading(false);
       return;
     }
-    // Skip if a request is still running so slow responses never pile up.
+    // Offline: do not start a network request; keep last good data.
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      setIsOffline(true);
+      setIsLoading(false);
+      return;
+    }
+    // Skip if a request is still running so reconnect never piles up.
     if (inFlightRef.current) return;
     inFlightRef.current = true;
     const controller = new AbortController();
+    // Abort any previous controller reference before replacing it.
+    requestRef.current?.abort();
     requestRef.current = controller;
     try {
       const current = await fetchCurrentUser(token, controller.signal);
       if (controller.signal.aborted) return;
       setUser(current);
       setError(null);
+      setIsOffline(false);
       setLastUpdated(new Date());
     } catch (err) {
       if (controller.signal.aborted) return;
-      // Keep the last good data on screen; only drop the session on a 401.
       if (isUnauthorized(err)) {
         removeToken();
         setUser(null);
         setError("Your session has expired. Sign in again from the Profile page.");
       } else {
-        setError(err instanceof Error ? err.message : "Failed to refresh data");
+        // Network failures while offline surface as status, not a red error.
+        const offline =
+          typeof navigator !== "undefined" && !navigator.onLine;
+        if (offline) {
+          setIsOffline(true);
+        } else {
+          setError(err instanceof Error ? err.message : "Failed to refresh data");
+        }
       }
     } finally {
-      // An aborted request must not release a newer one or touch state.
       if (!controller.signal.aborted) {
         inFlightRef.current = false;
         setIsLoading(false);
+      } else {
+        // Aborted request yields the lock so a newer refresh can run.
+        inFlightRef.current = false;
       }
     }
   }, []);
 
   useEffect(() => {
+    setIsOffline(typeof navigator !== "undefined" && !navigator.onLine);
     void refresh();
 
     let timer: ReturnType<typeof setInterval> | undefined;
     const start = () => {
       if (timer === undefined) {
-        timer = setInterval(() => void refresh(), REFRESH_INTERVAL_MS);
+        timer = setInterval(() => {
+          if (typeof navigator !== "undefined" && !navigator.onLine) return;
+          void refresh();
+        }, REFRESH_INTERVAL_MS);
       }
     };
     const stop = () => {
@@ -85,6 +106,7 @@ export default function DashboardPage() {
         timer = undefined;
       }
     };
+
     const onVisibility = () => {
       if (document.visibilityState === "visible") {
         void refresh();
@@ -94,15 +116,32 @@ export default function DashboardPage() {
       }
     };
 
+    const onOffline = () => {
+      setIsOffline(true);
+      // Cancel in-flight work so reconnect starts clean.
+      requestRef.current?.abort();
+      inFlightRef.current = false;
+      stop();
+    };
+
+    const onOnline = () => {
+      setIsOffline(false);
+      // Resume: one refresh, then interval if the tab is visible.
+      void refresh();
+      if (document.visibilityState === "visible") start();
+    };
+
     if (document.visibilityState === "visible") start();
     document.addEventListener("visibilitychange", onVisibility);
-    window.addEventListener("online", onVisibility);
+    window.addEventListener("offline", onOffline);
+    window.addEventListener("online", onOnline);
     return () => {
       stop();
       requestRef.current?.abort();
       inFlightRef.current = false;
       document.removeEventListener("visibilitychange", onVisibility);
-      window.removeEventListener("online", onVisibility);
+      window.removeEventListener("offline", onOffline);
+      window.removeEventListener("online", onOnline);
     };
   }, [refresh]);
 
@@ -129,9 +168,18 @@ export default function DashboardPage() {
     <main className="min-h-screen bg-[#02030a] px-4 py-12 text-white sm:px-6 lg:px-8">
       <Navbar />
       <div className="mx-auto max-w-3xl">
-        <div className="mb-6 flex items-center justify-between gap-4">
+        <div className="mb-6 flex flex-wrap items-center justify-between gap-4">
           <h1 className="text-2xl font-bold">Dashboard</h1>
           <div className="flex items-center gap-3 text-xs text-white/60">
+            {isOffline && (
+              <span
+                className="dashboard-offline-badge"
+                role="status"
+                aria-live="polite"
+              >
+                Offline — showing last known data
+              </span>
+            )}
             <span aria-live="polite">
               {lastUpdated
                 ? `Updated ${formatDateTime(lastUpdated)}`
@@ -140,7 +188,8 @@ export default function DashboardPage() {
             <button
               type="button"
               onClick={() => void refresh()}
-              className="rounded-full border border-white/20 px-3 py-1 text-white/80 hover:text-white"
+              disabled={isOffline}
+              className="rounded-full border border-white/20 px-3 py-1 text-white/80 hover:text-white disabled:cursor-not-allowed disabled:opacity-50"
             >
               Refresh
             </button>
@@ -156,20 +205,20 @@ export default function DashboardPage() {
         {error && (
           <div
             role="alert"
-            className="mb-6 rounded-2xl border border-red-500/30 bg-red-500/10 px-6 py-4 text-red-300"
+            className="mb-4 rounded-2xl border border-red-500/40 bg-red-500/10 px-6 py-4 text-red-200"
           >
             {error}
           </div>
         )}
 
-        {!isLoading && !user && (
-          <div className="rounded-2xl border border-white/10 bg-black/20 px-6 py-8 text-white/70">
-            Sign in from the Profile page to see live account data.
+        {!isLoading && !user && !error && (
+          <div className="rounded-2xl border border-white/10 bg-black/20 px-6 py-4 text-white/70">
+            Sign in from the Profile page to see your dashboard.
           </div>
         )}
 
-        {user && (
-          <div className="overflow-x-auto rounded-2xl border border-white/10 bg-black/20">
+        {!isLoading && user && (
+          <div className="overflow-hidden rounded-2xl border border-white/10 bg-black/20">
             <table className="w-full text-left text-sm">
               <thead className="border-b border-white/10 text-xs uppercase tracking-wider text-white/50">
                 <tr>
@@ -207,7 +256,9 @@ export default function DashboardPage() {
 
 function sortRows(rows: StatRow[], key: SortKey, direction: SortDirection): StatRow[] {
   const factor = direction === "asc" ? 1 : -1;
-  return [...rows].sort((a, b) => a[key].localeCompare(b[key], undefined, { numeric: true }) * factor);
+  return [...rows].sort(
+    (a, b) => a[key].localeCompare(b[key], undefined, { numeric: true }) * factor,
+  );
 }
 
 function SortableHeader({
@@ -224,7 +275,11 @@ function SortableHeader({
   onSort: (key: SortKey) => void;
 }) {
   const isActive = activeKey === sortKey;
-  const ariaSort = isActive ? (direction === "asc" ? "ascending" : "descending") : undefined;
+  const ariaSort = isActive
+    ? direction === "asc"
+      ? "ascending"
+      : "descending"
+    : undefined;
   return (
     <th scope="col" aria-sort={ariaSort} className="px-5 py-3 font-medium">
       <button
@@ -233,7 +288,9 @@ function SortableHeader({
         className="inline-flex items-center gap-1 uppercase tracking-wider hover:text-white"
       >
         {label}
-        <span aria-hidden="true">{isActive ? (direction === "asc" ? "▲" : "▼") : "↕"}</span>
+        <span aria-hidden="true">
+          {isActive ? (direction === "asc" ? "▲" : "▼") : "↕"}
+        </span>
       </button>
     </th>
   );

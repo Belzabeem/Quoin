@@ -42,7 +42,7 @@ export default function Hero() {
             alt="Quoin assistant"
             width={500}
             height={500}
-            className="h-auto w-full max-w-sm object-contain lg:max-w-md xl:max-w-lg"
+            className="hero-motion h-auto w-full max-w-sm object-contain lg:max-w-md xl:max-w-lg"
             priority
             unoptimized
           />
