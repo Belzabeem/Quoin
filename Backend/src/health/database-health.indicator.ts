@@ -22,7 +22,8 @@ export class DatabaseHealthIndicator {
       this.logger.warn(`Database health check failed: ${err.message}`);
       return {
         status: 'error',
-        message: err.message,
+        // Driver messages can name hosts and users, so they stay in the logs.
+        message: 'Database unavailable',
         responseTimeMs: Date.now() - start,
       };
     }
