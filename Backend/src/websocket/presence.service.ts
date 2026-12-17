@@ -131,6 +131,10 @@ export class PresenceService {
     parseInt(process.env.ROOM_TTL_SECONDS || '3600', 10);
   private readonly HEARTBEAT_TTL =
     parseInt(process.env.HEARTBEAT_TTL_SECONDS || '120', 10);
+  private readonly PRESENCE_HEARTBEAT_TTL = Math.max(
+    this.PRESENCE_TTL,
+    this.HEARTBEAT_TTL,
+  );
   private readonly SOCKET_HEARTBEAT_TTL =
     parseInt(process.env.SOCKET_HEARTBEAT_TTL_SECONDS || '180', 10);
   private readonly ORPHAN_PURGE_INTERVAL_MS =
@@ -171,7 +175,7 @@ export class PresenceService {
       [
         socketId,
         this.PRESENCE_TTL,
-        this.HEARTBEAT_TTL,
+        this.PRESENCE_HEARTBEAT_TTL,
         userId,
         now,
       ],
@@ -270,11 +274,16 @@ export class PresenceService {
 
   async heartbeat(userId: string) {
     const heartbeatKey = this.key('user', userId, 'heartbeat');
+    const socketsKey = this.key('user', userId, 'sockets');
+    const onlineKey = this.key('presence:online');
     await this.redis.client.set(
       heartbeatKey,
       Date.now().toString(),
-      { EX: this.HEARTBEAT_TTL },
+      { EX: this.PRESENCE_HEARTBEAT_TTL },
     );
+    await this.redis.client.expire(socketsKey, this.PRESENCE_TTL);
+    await this.redis.client.sAdd(onlineKey, userId);
+    await this.redis.client.expire(onlineKey, this.PRESENCE_TTL + 3600);
   }
 
   /**
@@ -370,7 +379,9 @@ export class PresenceService {
    * heartbeat) and tears down their state. Retained for backward
    * compatibility with scheduled tasks.
    */
-  async cleanupStaleUsers(maxIdleSeconds: number = 300): Promise<string[]> {
+  async cleanupStaleUsers(
+    maxIdleSeconds: number = this.PRESENCE_TTL,
+  ): Promise<string[]> {
     const onlineUsers = await this.getOnlineUsers();
     const now = Date.now();
     const staleUsers: string[] = [];
@@ -379,7 +390,11 @@ export class PresenceService {
       const heartbeatKey = this.key('user', userId, 'heartbeat');
       const lastSeen = await this.redis.client.get(heartbeatKey);
 
-      if (!lastSeen || now - parseInt(lastSeen, 10) > maxIdleSeconds * 1000) {
+      const lastSeenAt = lastSeen ? parseInt(lastSeen, 10) : NaN;
+      if (
+        !Number.isFinite(lastSeenAt) ||
+        now - lastSeenAt > maxIdleSeconds * 1000
+      ) {
         staleUsers.push(userId);
       }
     }

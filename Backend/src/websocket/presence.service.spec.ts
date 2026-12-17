@@ -60,7 +60,7 @@ describe('PresenceService', () => {
         'user:user-1:heartbeat',
       ]);
       // socketId, presence TTL, heartbeat TTL, userId, timestamp
-      expect(args.slice(0, 4)).toEqual(['socket-1', 300, 120, 'user-1']);
+      expect(args.slice(0, 4)).toEqual(['socket-1', 300, 300, 'user-1']);
       expect(typeof args[4]).toBe('string');
 
       // Per-socket heartbeat key, used by orphan detection.
@@ -158,12 +158,39 @@ describe('PresenceService', () => {
       expect(client.set).toHaveBeenCalledWith(
         'user:user-1:heartbeat',
         expect.any(String),
-        { EX: 120 },
+        { EX: 300 },
       );
+      expect(client.expire).toHaveBeenCalledWith('user:user-1:sockets', 300);
+      expect(client.sAdd).toHaveBeenCalledWith('presence:online', 'user-1');
+      expect(client.expire).toHaveBeenCalledWith('presence:online', 3900);
     });
   });
 
   describe('cleanupStaleUsers', () => {
+    it('uses the configured presence lifetime when no cutoff is provided', async () => {
+      const previousTtl = process.env.PRESENCE_TTL_SECONDS;
+      process.env.PRESENCE_TTL_SECONDS = '600';
+
+      try {
+        const configuredService = new PresenceService(redisService);
+        const client = redisService.client as any;
+        client.sMembers.mockResolvedValue(['user-1']);
+        client.get.mockResolvedValue(
+          (Date.now() - 400000).toString(),
+        );
+
+        await expect(configuredService.cleanupStaleUsers()).resolves.toEqual(
+          [],
+        );
+      } finally {
+        if (previousTtl === undefined) {
+          delete process.env.PRESENCE_TTL_SECONDS;
+        } else {
+          process.env.PRESENCE_TTL_SECONDS = previousTtl;
+        }
+      }
+    });
+
     it('should remove users with stale or missing heartbeats', async () => {
       const client = redisService.client as any;
       client.sMembers.mockResolvedValue(['user-1', 'user-2', 'user-3']);
