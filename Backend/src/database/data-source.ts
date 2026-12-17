@@ -1,22 +1,33 @@
-import { DataSource } from 'typeorm';
+import { join } from 'path';
+import { DataSource, DataSourceOptions } from 'typeorm';
 import { config } from 'dotenv';
 
 config(); // Carga variables de .env
 
-export const AppDataSource = new DataSource({
+/**
+ * Connection options for the TypeORM CLI. Variable names and defaults match the
+ * application's data source, and the globs are resolved from this file so they
+ * work both from `src` (ts-node) and from `dist`.
+ */
+export const buildDataSourceOptions = (
+  env: NodeJS.ProcessEnv = process.env,
+): DataSourceOptions => ({
   type: 'postgres',
-  host: process.env.DB_HOST,
-  port: Number(process.env.DB_PORT) || 5432,
-  username: process.env.DB_USER || process.env.DB_USERNAME,
-  password: process.env.DB_PASSWORD,
-  database: process.env.DB_NAME || process.env.DB_DATABASE,
+  host: env.DB_HOST || 'localhost',
+  port: Number(env.DB_PORT) || 5432,
+  username: env.DB_USERNAME || env.DB_USER || 'postgres',
+  password: env.DB_PASSWORD,
+  database: env.DB_DATABASE || env.DB_NAME || 'stellara_workflows',
   synchronize: false,
-  logging: true,
-  entities: ['src/**/*.entity{.ts,.js}'],
-  migrations: ['src/database/migrations/*{.ts,.js}'],
+  logging:
+    env.NODE_ENV === 'development' ? true : ['error', 'warn', 'migration'],
+  entities: [join(__dirname, '..', '**', '*.entity{.ts,.js}')],
+  migrations: [join(__dirname, 'migrations', '*{.ts,.js}')],
   extra: {
     max: 20,
     min: 5,
     idleTimeoutMillis: 30000,
   },
 });
+
+export const AppDataSource = new DataSource(buildDataSourceOptions());

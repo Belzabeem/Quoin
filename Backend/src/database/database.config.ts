@@ -11,8 +11,28 @@ export type DatabaseConnectionOptions = {
   logging?: TypeOrmModuleOptions['logging'];
 };
 
+/**
+ * Production never logs SQL or bound parameters, even when a caller asks for
+ * verbose logging: only error, warning and migration messages are allowed.
+ */
+const resolveLogging = (
+  logging: TypeOrmModuleOptions['logging'],
+  nodeEnv: string | undefined,
+): TypeOrmModuleOptions['logging'] => {
+  if (nodeEnv !== 'production') return logging ?? false;
+  if (logging === true || logging === 'all') return ['error'];
+  if (Array.isArray(logging)) {
+    return logging.filter(
+      (level) =>
+        level === 'error' || level === 'warn' || level === 'migration',
+    );
+  }
+  return false;
+};
+
 export const buildTypeOrmOptions = (
   config: DatabaseConnectionOptions,
+  nodeEnv: string | undefined = process.env.NODE_ENV,
 ): TypeOrmModuleOptions => ({
   type: 'postgres',
   host: config.host,
@@ -23,7 +43,7 @@ export const buildTypeOrmOptions = (
   synchronize: false,
   entities: config.entities ?? ['dist/**/*.entity{.ts,.js}'],
   migrations: config.migrations ?? ['dist/database/migrations/*{.ts,.js}'],
-  logging: config.logging ?? false,
+  logging: resolveLogging(config.logging, nodeEnv),
   extra: {
     max: 20,
     min: 5,

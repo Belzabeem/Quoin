@@ -22,10 +22,13 @@ export class RedisHealthIndicator {
         responseTimeMs: Date.now() - start,
       };
     } catch (err: any) {
-      this.logger.warn(`Redis health check failed: ${err.message}`);
+      // Redis errors can embed the connection URL, so only the code is logged.
+      this.logger.warn(
+        `Redis health check failed: ${err?.code ?? err?.name ?? 'unknown'}`,
+      );
       return {
         status: 'error',
-        message: err.message,
+        message: 'Redis unavailable',
         responseTimeMs: Date.now() - start,
       };
     }
