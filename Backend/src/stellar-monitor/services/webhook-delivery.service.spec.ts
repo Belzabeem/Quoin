@@ -128,6 +128,7 @@ describe('WebhookDeliveryService', () => {
     eventService = {
       updateEventStatus: jest.fn().mockResolvedValue(undefined),
       markEventAsProcessed: jest.fn().mockResolvedValue(undefined),
+      markProcessedIfSettled: jest.fn().mockResolvedValue(false),
       getPendingEvents: jest.fn().mockResolvedValue([]),
     };
     const queueMock = { add: jest.fn(), count: jest.fn().mockResolvedValue(0) };
@@ -293,5 +294,30 @@ describe('WebhookDeliveryService', () => {
 
       expect(post).toHaveBeenCalledTimes(1);
     });
+  });
+});
+
+describe('event processing state across consumers', () => {
+  it('waits for every consumer to reach a terminal state', async () => {
+    const stored: any = { id: 'e1', deliveryAttempts: 0 };
+    const storage = new EventStorageService({
+      findOne: async () => stored,
+      save: async (value: any) => value,
+    } as any);
+    const update = (status: DeliveryStatus, consumer: string) =>
+      storage.updateEventStatus('e1', status, consumer);
+
+    await update(DeliveryStatus.DELIVERED, 'a');
+    await update(DeliveryStatus.RETRYING, 'b');
+    await expect(
+      storage.markProcessedIfSettled('e1', ['a', 'b']),
+    ).resolves.toBe(false);
+    expect(stored.isProcessed).toBeFalsy();
+
+    await update(DeliveryStatus.DEAD_LETTER, 'b');
+    await expect(
+      storage.markProcessedIfSettled('e1', ['a', 'b']),
+    ).resolves.toBe(true);
+    expect(stored.isProcessed).toBe(true);
   });
 });

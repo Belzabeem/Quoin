@@ -59,6 +59,26 @@ describe('WebhookSecretService', () => {
     });
   });
 
+  describe('describe', () => {
+    it('exposes masked metadata only', () => {
+      const stored = service.encrypt('plain-secret');
+      const metadata = service.describe(stored);
+
+      expect(metadata).toEqual({ hasSecret: true, secret: '********' });
+      expect(JSON.stringify(metadata)).not.toContain('plain-secret');
+      expect(JSON.stringify(metadata)).not.toContain(stored);
+      // Delivery can still recover the secret to sign with.
+      expect(service.decrypt(stored)).toBe('plain-secret');
+    });
+
+    it('reports when no secret is set', () => {
+      expect(service.describe(undefined)).toEqual({
+        hasSecret: false,
+        secret: null,
+      });
+    });
+  });
+
   describe('sign', () => {
     it('produces a deterministic HMAC-SHA256 hex string', () => {
       const sig = service.sign('payload', 'secret');

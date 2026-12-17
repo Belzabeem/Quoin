@@ -328,6 +328,35 @@ describe('QueueService', () => {
     });
   });
 
+  describe('rejected insertions', () => {
+    it('surfaces the error from addJob', async () => {
+      mockQueue.add.mockRejectedValueOnce(new Error('Bull rejected'));
+
+      await expect(
+        service.addJob('deploy-contract', 'rejected-job', { a: 1 }),
+      ).rejects.toThrow('Bull rejected');
+    });
+
+    it('keeps the rejected DLQ entry and reports the error', async () => {
+      mockRedisService.client.lRange.mockResolvedValue([
+        JSON.stringify({ name: 'one', data: {} }),
+        JSON.stringify({ name: 'two', data: {} }),
+      ]);
+      mockQueue.add
+        .mockResolvedValueOnce(mockJob)
+        .mockRejectedValueOnce(new Error('Bull rejected'));
+
+      await expect(
+        service.requeueFromDLQ('deploy-contract', 10),
+      ).rejects.toThrow('Bull rejected');
+      expect(mockRedisService.client.lTrim).toHaveBeenCalledWith(
+        'queue:dlq:deploy-contract',
+        1,
+        -1,
+      );
+    });
+  });
+
   describe('requeueFromDLQ', () => {
     it('should requeue items from dead-letter queue', async () => {
       const dlqItems = [
