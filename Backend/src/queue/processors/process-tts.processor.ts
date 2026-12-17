@@ -114,6 +114,7 @@ export class ProcessTtsProcessor {
       await this.dlqQueue.add({
         originalQueue: 'process-tts',
         originalJobId: job.id,
+        attemptsMade: job.attemptsMade,
         failedReason: err.message,
         payload: job.data,
       });

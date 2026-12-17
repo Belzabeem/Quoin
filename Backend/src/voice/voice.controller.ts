@@ -12,6 +12,7 @@ import {
 import { FileInterceptor } from '@nestjs/platform-express';
 import * as path from 'path';
 import { VoiceService } from './services/voice.service';
+import { audioUploadLimits } from './dto/upload-audio.dto';
 import { IsString, IsNotEmpty } from 'class-validator';
 
 // DTOs defined inline to avoid import issues
@@ -29,6 +30,7 @@ export class VoiceController {
   @UseInterceptors(
     FileInterceptor('audio', {
       dest: path.join(process.cwd(), 'uploads', 'audio'),
+      ...audioUploadLimits,
     }),
   )
   async uploadAudio(

@@ -130,3 +130,23 @@ describe('IndexMarketNewsProcessor', () => {
     });
   });
 });
+
+describe('IndexMarketNewsProcessor retries', () => {
+  it('does not duplicate records when a job runs again', async () => {
+    const processor = new IndexMarketNewsProcessor(
+      { add: jest.fn() } as any,
+      { wrapProcessor: (fn: any) => fn } as any,
+    );
+    const job = {
+      id: '1',
+      data: { source: 'coingecko', limit: 20 },
+      progress: jest.fn(),
+    } as any;
+
+    const first = await processor.handleIndexMarketNews(job);
+    const retry = await processor.handleIndexMarketNews(job);
+
+    expect(retry.data.indexedCount).toBe(first.data.indexedCount);
+    expect((processor as any).index.size).toBe(first.data.indexedCount);
+  }, 15000);
+});

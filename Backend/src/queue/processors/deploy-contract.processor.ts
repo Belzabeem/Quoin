@@ -146,6 +146,7 @@ export class DeployContractProcessor {
       await this.dlqQueue.add({
         originalQueue: 'deploy-contract',
         originalJobId: job.id,
+        attemptsMade: job.attemptsMade,
         failedReason: err.message,
         payload: job.data,
       });

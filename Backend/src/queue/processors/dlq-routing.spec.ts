@@ -8,6 +8,7 @@ import {
   TransientError,
   PermanentError,
 } from '../types/errors';
+import { DeadLetterProcessor } from './dead-letter.processor';
 
 const makeDlqQueue = () => ({ add: jest.fn() });
 
@@ -139,5 +140,40 @@ describe('IndexMarketNewsProcessor — DLQ routing', () => {
     const job = makeJob({ source: 'coindesk' }, 2, 3);
     await processor.onFailed(job, new TransientError('rate limited'));
     expect(dlqQueue.add).not.toHaveBeenCalled();
+  });
+});
+
+// ─── DeadLetterProcessor ─────────────────────────────────────────────────────
+
+describe('DeadLetterProcessor — record metadata', () => {
+  const handle = (data: any) =>
+    new DeadLetterProcessor().handleFailedJob({
+      data,
+      queue: { emit: jest.fn() },
+    } as any);
+
+  it('keeps the source queue, attempts and reason', async () => {
+    await expect(
+      handle({
+        originalQueue: 'process-tts',
+        originalJobId: 'j1',
+        attemptsMade: 3,
+        failedReason: 'timeout',
+      }),
+    ).resolves.toMatchObject({
+      sourceQueue: 'process-tts',
+      attempts: 3,
+      failureReason: 'timeout',
+    });
+  });
+
+  it('handles jobs without optional metadata', async () => {
+    await expect(handle(undefined)).resolves.toEqual({
+      sourceQueue: 'unknown',
+      originalJobId: null,
+      attempts: null,
+      failureReason: 'unknown',
+      payload: null,
+    });
   });
 });
